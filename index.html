@@ -1,0 +1,512 @@
+<!doctype html><html lang="bn"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>MamaCut — Video Editor</title>
+<link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#0e0e12">
+<link rel="icon" href="icon-192.png">
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}body{margin:0;background:#0e0e12;color:#f2f2f5;font-family:system-ui,'Noto Sans Bengali',sans-serif;height:100dvh;display:flex;flex-direction:column;overflow:hidden}
+header{display:flex;align-items:center;gap:10px;padding:10px 14px;background:#15151c}
+.logo{width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,#38b6e8,#f0569b);display:grid;place-items:center;font-weight:900;font-size:19px}
+header b{font-size:19px}header span{color:#9a9aad;font-size:12px}
+#exportTop{margin-left:auto;background:linear-gradient(135deg,#38b6e8,#f0569b);border:0;color:#fff;font-weight:800;padding:10px 18px;border-radius:12px;font-size:15px}
+#stage{flex:1;display:grid;place-items:center;background:radial-gradient(600px 400px at 50% 0,#1d1d28,#0e0e12);min-height:0;padding:10px}
+canvas{max-width:100%;max-height:100%;border-radius:14px;background:#000;box-shadow:0 18px 50px #000a}
+#transport{display:flex;align-items:center;gap:14px;justify-content:center;padding:6px;background:#15151c}
+#playBtn{width:52px;height:52px;border-radius:50%;border:0;background:#fff;color:#111;font-size:20px;font-weight:900}
+#time{font-variant-numeric:tabular-nums;color:#c9c9d6;font-size:14px;min-width:110px;text-align:center}
+#panel{background:#191922;max-height:32dvh;overflow:auto;padding:12px 14px;display:none}
+#panel.on{display:block}
+#panel h3{margin:0 0 10px;font-size:15px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+button.chip,input[type=text],select{background:#262633;color:#fff;border:1px solid #38384a;border-radius:10px;padding:9px 13px;font-size:14px}
+button.chip:active,button.chip.sel{background:linear-gradient(135deg,#38b6e8,#f0569b);border-color:transparent;font-weight:700}
+label{font-size:13px;color:#b9b9c9;display:flex;align-items:center;gap:8px;flex:1;min-width:150px}
+input[type=range]{flex:1;accent-color:#f0569b}input[type=color]{width:44px;height:36px;border:0;background:none}
+#timelineWrap{background:#101017;padding:10px 0 4px;overflow-x:auto;position:relative}
+#timeline{display:flex;gap:4px;padding:0 50vw;min-height:64px;align-items:stretch;position:relative;width:max-content}
+.clip{border-radius:10px;background:linear-gradient(160deg,#2b4a63,#51304a);border:2px solid transparent;padding:6px 8px;font-size:11px;overflow:hidden;cursor:pointer;min-width:44px}
+.clip.sel{border-color:#fff}.clip b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px}
+.clip small{color:#cfd8e3}
+#playhead{position:sticky;left:50%;width:2px;background:#fff;height:64px;margin:-64px 0 0;pointer-events:none;box-shadow:0 0 8px #fff}
+#tools{display:flex;background:#15151c;padding:6px 2px calc(6px + env(safe-area-inset-bottom))}
+#tools{overflow-x:auto}#tools button{flex:1;min-width:58px;background:none;border:0;color:#c9c9d6;font-size:11px;padding:6px 0;display:flex;flex-direction:column;align-items:center;gap:3px}
+#tools button i{font-style:normal;font-size:21px}#tools button.sel{color:#fff}
+#empty{color:#8a8a9c;text-align:center;padding:14px;font-size:14px}
+#toast{position:fixed;left:50%;bottom:110px;transform:translateX(-50%);background:#fff;color:#111;padding:10px 16px;border-radius:12px;font-weight:700;display:none;z-index:9;max-width:90vw;text-align:center}
+video.hidden{display:none}
+</style></head><body>
+<header><div class="logo">M</div><div><b>MamaCut</b><br><span>ভিডিও এডিটর · Video Editor</span></div>
+<button id="exportTop">Export ⬆</button></header>
+<div id="stage"><canvas id="cv" width="720" height="1280"></canvas></div>
+<div id="transport"><button id="playBtn" aria-label="Play/Pause">▶</button><div id="time">0:00 / 0:00</div></div>
+<div id="panel"></div>
+<div id="timelineWrap"><div id="timeline"></div><div id="playhead"></div><div id="empty">➕ Media চাপ দিয়ে ভিডিও / ছবি যোগ করো<br>Add videos or photos to start</div></div>
+<nav id="tools"></nav>
+<div id="toast"></div>
+<input type="file" id="fileMedia" accept="video/*,image/*" multiple hidden>
+<input type="file" id="fileAudio" accept="audio/*" hidden>
+<input type="file" id="fileOverlay" accept="video/*,image/*" hidden>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), cv=$('cv'), ctx=cv.getContext('2d');
+let clips=[], texts=[], selId=null, playhead=0, playing=false, lastTs=0, ratio='9:16', bg='#000000';
+let recog=null,recogStart=0,recogBase=0;let music=null, musicVol=0.7, uid=1, tool='media', overlays=[], fadeIn=0, fadeOut=0, exportQ=8000000, voiceRec=null, voiceChunks=[];
+const saved=JSON.parse(localStorage.getItem('mamacut')||'{}');
+if(saved.texts)texts=saved.texts; if(saved.ratio)ratio=saved.ratio; if(saved.bg)bg=saved.bg;
+function save(){localStorage.setItem('mamacut',JSON.stringify({texts,ratio,bg}))}
+function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',2600)}
+function fmt(s){s=Math.max(0,s||0);return Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0')}
+function clipLen(c){return Math.max(0.1,(c.end-c.start)/c.speed)}
+function total(){return clips.reduce((a,c)=>a+clipLen(c),0)}
+function sel(){return clips.find(c=>c.id===selId)}
+function atTime(t){let off=0;for(const c of clips){const L=clipLen(c);if(t<off+L||c===clips[clips.length-1])return{c,off,local:Math.min(L,Math.max(0,t-off))};off+=L}return null}
+function setRatio(r){ratio=r;const m={'9:16':[720,1280],'16:9':[1280,720],'1:1':[960,960]}[r];cv.width=m[0];cv.height=m[1];save();draw()}
+async function addFiles(files){
+ for(const f of files){
+  const url=URL.createObjectURL(f), isV=f.type.startsWith('video');
+  const c={id:uid++,type:isV?'video':'image',name:f.name,url,file:f,start:0,end:isV?0:3,dur:isV?0:3,speed:1,
+    f:{b:100,c:100,s:100,h:0,temp:0,sharp:100},vol:1,muted:false,rotate:0,flip:false,fit:'fill',anim:'none',trans:'none',blur:0,vig:0};
+  if(isV){c.el=document.createElement('video');c.el.src=url;c.el.playsInline=true;c.el.preload='auto';c.el.className='hidden';document.body.appendChild(c.el);
+    await new Promise(r=>{c.el.onloadedmetadata=r;c.el.onerror=r});c.dur=c.el.duration||0;c.end=c.dur;}
+  else{c.el=new Image();c.el.src=url;await new Promise(r=>{c.el.onload=r;c.el.onerror=r});}
+  clips.push(c);selId=c.id;
+ }
+ renderTimeline();renderPanel();draw();toast('যোগ হয়েছে ✅ Added');
+}
+function draw(){
+ if(bg==='gradient'){const g=ctx.createLinearGradient(0,0,cv.width,cv.height);
+  g.addColorStop(0,'#38b6e8');g.addColorStop(1,'#f0569b');ctx.fillStyle=g}
+ else ctx.fillStyle=bg;ctx.fillRect(0,0,cv.width,cv.height);
+ const a=atTime(playhead);
+ if(a){drawClip(a.c,a.local,1,0,1);
+  const remain=clipLen(a.c)-a.local, idx=clips.indexOf(a.c), nxt=clips[idx+1];
+  if(nxt&&a.c.trans!=='none'&&remain<0.6){const k=1-remain/0.6;
+   if(a.c.trans==='fade')drawClip(nxt,0,k,0,1);
+   else if(a.c.trans==='slide')drawClip(nxt,0,1,(1-k)*cv.width,1);
+   else if(a.c.trans==='zoom')drawClip(nxt,0,k,0,0.7+0.3*k);}
+ }else{
+  ctx.fillStyle='#ffffffcc';ctx.font='700 44px system-ui';ctx.textAlign='center';
+  ctx.fillText('MamaCut',cv.width/2,cv.height/2-20);
+  ctx.font='400 30px system-ui';ctx.fillText('ভিডিও যোগ করো · Add media',cv.width/2,cv.height/2+40);
+ }
+ for(const o of overlays){if(o.el.complete===false)continue;
+  const w=cv.width*o.size,h=w*(o.el.naturalHeight?o.el.naturalHeight/o.el.naturalWidth:o.el.videoHeight/Math.max(1,o.el.videoWidth));
+  if(o.type==='video'&&o.el.paused&&playing)o.el.play().catch(()=>{});
+  try{ctx.drawImage(o.el,cv.width*o.x-w/2,cv.height*o.y-h/2,w,h)}catch(e){}}
+ for(const t of texts){
+  const t0=t.from||0,t1=t.to||1e9;if(playhead<t0||playhead>t1)continue;
+  const age=playhead-t0;let alpha=1,dy=0,scale=1,shown=t.text;
+  if(t.anim==='fade')alpha=Math.min(1,age/0.6);
+  if(t.anim==='slide')dy=(1-Math.min(1,age/0.5))*80;
+  if(t.anim==='pop')scale=0.6+0.4*Math.min(1,age/0.35);
+  if(t.anim==='type')shown=t.text.slice(0,Math.ceil(age*10));
+  ctx.save();ctx.globalAlpha=alpha;
+  ctx.font=`800 ${t.size*scale}px system-ui,'Noto Sans Bengali',sans-serif`;ctx.textAlign='center';
+  const y=(t.pos==='top'?90:t.pos==='bottom'?cv.height-80:cv.height/2)+dy;
+  if(t.bg&&t.bg!=='none'){const w=ctx.measureText(shown).width+36;
+   ctx.fillStyle=t.bg;ctx.beginPath();ctx.roundRect(cv.width/2-w/2,y-t.size*scale,w,t.size*scale*1.35,16);ctx.fill()}
+  ctx.lineWidth=Math.max(4,t.size/10);ctx.strokeStyle=t.stroke||'#000a';ctx.strokeText(shown,cv.width/2,y);
+  ctx.fillStyle=t.color;ctx.fillText(shown,cv.width/2,y);ctx.restore();
+ }
+ $('time').textContent=fmt(playhead)+' / '+fmt(total());
+}
+function drawClip(c,local,alpha,dx,scale){
+ const srcT=c.start+local*c.speed, prog=clipLen(c)?local/clipLen(c):0;
+ ctx.save();ctx.globalAlpha=alpha;
+ let zoom=scale,panX=dx,shakeX=0,shakeY=0;
+ if(c.anim==='zoom')zoom*=1+0.18*prog;
+ if(c.anim==='pan')panX+=(prog-0.5)*cv.width*0.12;
+ if(c.anim==='shake'){shakeX=(Math.random()-0.5)*14;shakeY=(Math.random()-0.5)*14}
+ ctx.translate(cv.width/2+panX+shakeX,cv.height/2+shakeY);
+ ctx.rotate((c.rotate||0)*Math.PI/180);ctx.scale((c.flip?-1:1)*zoom,zoom);
+ ctx.translate(-cv.width/2,-cv.height/2);
+ const temp=c.f.temp||0;
+ ctx.filter=`brightness(${c.f.b}%) contrast(${c.f.c*(c.f.sharp||100)/100}%) saturate(${c.f.s}%) hue-rotate(${c.f.h}deg) sepia(${Math.max(0,temp)}%) ${temp<0?'hue-rotate('+temp+'deg)':''} blur(${c.blur||0}px)`;
+ if(c.type==='gen'){drawGen(c,local)}
+ else if(c.type==='video'&&c.el.readyState>=2){
+   if(Math.abs(c.el.currentTime-srcT)>0.35&&!playing)c.el.currentTime=srcT;
+   if(c.chroma)fitDraw(chromaFrame(c),360,Math.round(360*c.el.videoHeight/Math.max(1,c.el.videoWidth)),c.fit);
+   else fitDraw(c.el,c.el.videoWidth,c.el.videoHeight,c.fit);
+ }else if(c.type==='image'&&c.el.complete&&c.el.naturalWidth){
+   fitDraw(c.el,c.el.naturalWidth,c.el.naturalHeight,c.fit);
+ }
+ ctx.filter='none';ctx.restore();
+ if(c.vig>0){const g=ctx.createRadialGradient(cv.width/2,cv.height/2,cv.width*0.35,cv.width/2,cv.height/2,cv.width*0.85);
+  g.addColorStop(0,'rgba(0,0,0,0)');g.addColorStop(1,`rgba(0,0,0,${c.vig/100})`);
+  ctx.fillStyle=g;ctx.fillRect(0,0,cv.width,cv.height)}
+}
+const _chromaCv=document.createElement('canvas');
+function chromaFrame(c){const v=c.el,w=360,h=Math.max(2,Math.round(360*v.videoHeight/Math.max(1,v.videoWidth)));
+ _chromaCv.width=w;_chromaCv.height=h;const x=_chromaCv.getContext('2d',{willReadFrequently:true});
+ x.drawImage(v,0,0,w,h);try{const im=x.getImageData(0,0,w,h),d=im.data,[r0,g0,b0]=c.chroma.color,tol=c.chroma.tol;
+ for(let i=0;i<d.length;i+=4){const dist=Math.hypot(d[i]-r0,d[i+1]-g0,d[i+2]-b0);
+  d[i+3]=dist<tol?0:dist<tol+40?Math.round(255*(dist-tol)/40):255}
+ x.putImageData(im,0,0)}catch(e){}return _chromaCv}
+function sceneOf(prompt){const q=(prompt||'').toLowerCase();
+ for(const k of['sunset','sea','forest','city','night','sky','rain','mountain'])
+  if(q.includes(k))return k;
+ if(/সূর্যাস্ত|বিকেল/.test(q))return'sunset';if(/সমুদ্র|সাগর/.test(q))return'sea';
+ if(/বন|জঙ্গল/.test(q))return'forest';if(/শহর/.test(q))return'city';
+ if(/রাত|চাঁদ/.test(q))return'night';if(/পাহাড়/.test(q))return'mountain';
+ return'sky'}
+const SCENES={sky:['#7ec8f7','#e8f7ff','#fff3b0'],sunset:['#2b1055','#f0569b','#ffb347'],
+ sea:['#0a4d8c','#38b6e8','#bff3ff'],forest:['#0b3d2e','#2e8b57','#c8f7c5'],
+ city:['#141428','#3a3a6b','#ffd166'],night:['#050510','#1b1b3a','#f5f3ce'],
+ rain:['#334155','#64748b','#bae6fd'],mountain:['#1e3a5f','#7fb2d9','#ffffff']};
+function paintScene(x,w,h,scene,t,prompt){
+ const cols=SCENES[scene]||SCENES.sky,g=x.createLinearGradient(0,0,0,h);
+ g.addColorStop(0,cols[0]);g.addColorStop(0.65,cols[1]);g.addColorStop(1,cols[2]);
+ x.fillStyle=g;x.fillRect(0,0,w,h);
+ // sun/moon
+ const sx=w*0.72,sy=h*(0.24+0.03*Math.sin(t*0.7));
+ x.fillStyle=scene==='night'?'#f5f3ce':'#fff7ae';x.beginPath();x.arc(sx,sy,w*0.09,0,7);x.fill();
+ x.fillStyle='#ffffff55';x.beginPath();x.arc(sx,sy,w*0.14,0,7);x.fill();
+ // stars/particles
+ for(let i=0;i<70;i++){const px=(i*137.5)%w,py=((i*89.3)%(h*0.7)+t*22*(1+i%3))%(h*0.75);
+  x.fillStyle=`rgba(255,255,255,${0.25+0.55*Math.abs(Math.sin(t*2+i))})`;
+  x.beginPath();x.arc(px,py,2+(i%3),0,7);x.fill()}
+ // hills / skyline / waves
+ x.fillStyle='rgba(0,0,0,0.35)';x.beginPath();x.moveTo(0,h);
+ if(scene==='city'){for(let i=0;i<9;i++){const bw=w/9,bh=h*(0.18+((i*37)%23)/100);
+   x.rect(i*bw,h-bh,bw-4,bh)}}
+ else{for(let px=0;px<=w;px+=16){const py=h*0.82-Math.sin(px/w*6+t*0.6)*h*0.035
+   -(scene==='mountain'?Math.abs(Math.sin(px/w*9))*h*0.16:0);x.lineTo(px,py)}x.lineTo(w,h)}
+ x.closePath();x.fill();
+ if(prompt){x.fillStyle='#fff';x.textAlign='center';
+  x.font=`800 ${Math.round(w*0.062)}px system-ui,'Noto Sans Bengali',sans-serif`;
+  x.shadowColor='#000a';x.shadowBlur=18;
+  const words=prompt.split(' ');let line='',yy=h*0.52;
+  for(const wd of words){if((line+' '+wd).length>22){x.fillText(line,w/2,yy);yy+=w*0.085;line=wd}else line=line?line+' '+wd:wd}
+  x.fillText(line,w/2,yy);x.shadowBlur=0}
+}
+function drawGen(c,local){paintScene(ctx,cv.width,cv.height,c.scene,local,c.prompt)}
+function fitDraw(el,w,h,fit){if(!w||!h)return;
+ const s=(fit==='fit'?Math.min:Math.max)(cv.width/w,cv.height/h),dw=w*s,dh=h*s;
+ ctx.drawImage(el,(cv.width-dw)/2,(cv.height-dh)/2,dw,dh)}
+function cover(el,w,h){if(!w||!h)return;const s=Math.max(cv.width/w,cv.height/h),dw=w*s,dh=h*s;
+ ctx.drawImage(el,(cv.width-dw)/2,(cv.height-dh)/2,dw,dh)}
+function syncMedia(){
+ const a=atTime(playhead);
+ for(const c of clips)if(c.type==='video'){
+  if(a&&c===a.c&&playing){c.el.playbackRate=c.speed;c.el.volume=c.muted?0:(c.vol??1);if(c.el.paused)c.el.play().catch(()=>{})}
+  else if(!c.el.paused)c.el.pause();
+ }
+ if(music){let fv=1;const T=total();
+  if(fadeIn>0&&playhead<fadeIn)fv=playhead/fadeIn;
+  if(fadeOut>0&&T-playhead<fadeOut)fv=Math.min(fv,Math.max(0,(T-playhead)/fadeOut));
+  music.volume=musicVol*fv;
+  if(playing){if(Math.abs(music.currentTime-playhead)>0.4)music.currentTime=playhead% (music.duration||1e9);
+   if(music.paused)music.play().catch(()=>{})}
+  else if(!music.paused)music.pause();}
+}
+function loop(ts){
+ if(playing){const dt=(ts-lastTs)/1000;playhead+=dt;
+  if(playhead>=total()){playhead=total();setPlaying(false)}
+  syncTimelineScroll();}
+ lastTs=ts;syncMedia();draw();requestAnimationFrame(loop);
+}
+function setPlaying(p){if(p&&!clips.length){toast('আগে ভিডিও যোগ করো');return}
+ if(p&&playhead>=total()-0.05)playhead=0;playing=p;$('playBtn').textContent=p?'⏸':'▶';syncMedia()}
+$('playBtn').onclick=()=>setPlaying(!playing);
+cv.onclick=()=>setPlaying(!playing);
+function renderTimeline(){
+ const tl=$('timeline');tl.innerHTML='';
+ $('empty').style.display=clips.length?'none':'block';
+ for(const c of clips){const d=document.createElement('div');d.className='clip'+(c.id===selId?' sel':'');
+  d.style.width=Math.max(52,clipLen(c)*46)+'px';
+  d.innerHTML=`<b>${c.type==='video'?'🎬':'🖼️'} ${c.name.replace(/[<>&]/g,'')}</b><small>${fmt(clipLen(c))} · ${c.speed}x</small>`;
+  d.onclick=()=>{selId=c.id;let off=0;for(const x of clips){if(x===c)break;off+=clipLen(x)}playhead=off;renderTimeline();renderPanel();draw()};
+  tl.appendChild(d);}
+ syncTimelineScroll();
+}
+function syncTimelineScroll(){const w=$('timelineWrap');w.scrollLeft=playhead*46}
+$('timelineWrap').addEventListener('scroll',()=>{});
+const TOOLS=[['media','➕','Media'],['edit','✂️','Edit'],['text','T','Text'],['sticker','😀','Sticker'],['overlay','🖼️','Overlay'],['effects','✨','Effects'],['filter','🎨','Adjust'],['audio','🎵','Audio'],['format','📐','Canvas'],['ai','🤖','AI'],['templates','🧩','Template'],['export','⬆️','Export']];
+function renderTools(){$('tools').innerHTML=TOOLS.map(([k,i,n])=>
+ `<button data-t="${k}" class="${tool===k?'sel':''}"><i>${i}</i>${n}</button>`).join('');
+ document.querySelectorAll('#tools button').forEach(b=>b.onclick=()=>{tool=b.dataset.t;renderTools();renderPanel()});}
+function slider(label,val,min,max,step,fn){return `<label>${label}<input type="range" min="${min}" max="${max}" step="${step}" value="${val}" oninput="(${fn})(+this.value)"></label>`}
+window._trimS=v=>{const c=sel();if(c){c.start=Math.min(v,c.end-0.2);renderTimeline();draw()}};
+window._trimE=v=>{const c=sel();if(c){c.end=Math.max(v,c.start+0.2);renderTimeline();draw()}};
+window._speed=v=>{const c=sel();if(c){c.speed=v;renderTimeline();renderPanel()}};
+window._f=(k,v)=>{const c=sel();if(c){c.f[k]=v;draw()}};
+function renderPanel(){
+ const p=$('panel');p.classList.add('on');const c=sel();
+ if(tool==='media'){p.innerHTML=`<h3>Media · ভিডিও / ছবি</h3><div class="row">
+  <button class="chip" onclick="document.getElementById('fileMedia').click()">➕ Add video / photo</button>
+  <span style="color:#9a9aad;font-size:13px">${clips.length} clip(s) · মোট ${fmt(total())}</span></div>
+  <div class="row"><button class="chip" onclick="moveClip(-1)">◀ আগে</button>
+  <button class="chip" onclick="moveClip(1)">পরে ▶</button>
+  <button class="chip" onclick="delClip()">🗑️ Delete clip</button></div>`}
+ else if(tool==='edit'){p.innerHTML=c?`<h3>Edit · ${c.name.replace(/[<>&]/g,'')}</h3>
+  <div class="row">${slider('Trim start কাটো',c.start,0,c.dur,0.1,'_trimS')}</div>
+  <div class="row">${slider('Trim end কাটো',c.end,0,c.dur,0.1,'_trimE')}</div>
+  <div class="row">${slider('Speed গতি '+c.speed+'x',c.speed,0.25,3,0.25,'_speed')}</div>
+  <div class="row"><button class="chip" onclick="splitClip()">✂️ Split at playhead</button>
+  <button class="chip" onclick="delClip()">🗑️ Delete</button>
+  <button class="chip" onclick="dupClip()">📄 Duplicate</button>
+  <button class="chip" onclick="freezeClip()">🧊 Freeze</button>
+  <button class="chip" onclick="toast('Reverse browser-এ সম্ভব না — limit')">↩️ Reverse</button></div>
+  <div class="row"><label>Volume শব্দ<input type="range" min="0" max="1" step="0.05" value="${c.vol}" oninput="sel().vol=+this.value;syncMedia()"></label>
+  <button class="chip ${c.muted?'sel':''}" onclick="sel().muted=!sel().muted;renderPanel();syncMedia()">${c.muted?'🔇 Muted':'🔊 Mute'}</button></div>
+  <div class="row"><button class="chip" onclick="sel().rotate=((sel().rotate||0)+90)%360;draw()">🔄 Rotate</button>
+  <button class="chip" onclick="sel().flip=!sel().flip;draw()">🪞 Flip</button>
+  <button class="chip" onclick="sel().fit=sel().fit==='fill'?'fit':'fill';renderPanel();draw()">Crop: ${c.fit==='fill'?'Fill ভরাট':'Fit পুরোটা'}</button></div>
+  <div class="row"><span style="font-size:13px;color:#b9b9c9">Transition পরের clip-এ:</span>
+  ${['none','fade','slide','zoom'].map(t=>`<button class="chip ${c.trans===t?'sel':''}" onclick="sel().trans='${t}';renderPanel()">${t}</button>`).join('')}</div>`
+  :'<h3>Edit</h3>আগে clip বেছে নাও · Select a clip first'}
+ else if(tool==='text'){p.innerHTML=`<h3>Text · লেখা যোগ করো</h3>
+  <div class="row"><input type="text" id="txtIn" placeholder="লেখা লিখো / Type text" style="flex:1">
+  <input type="color" id="txtColor" value="#ffffff">
+  <select id="txtPos"><option value="bottom">নিচে Bottom</option><option value="center">মাঝে Center</option><option value="top">উপরে Top</option></select>
+  <select id="txtAnim"><option value="none">No animation</option><option value="fade">Fade</option><option value="slide">Slide</option><option value="pop">Pop</option><option value="type">Typewriter</option></select>
+  <label style="min-width:90px">Stroke<input type="color" id="txtStroke" value="#000000"></label>
+  <label style="min-width:90px">BG<input type="color" id="txtBg" value="#f0569b"></label>
+  <button class="chip" id="txtBgBtn" onclick="this.dataset.on=this.dataset.on?'':'1';this.classList.toggle('sel')">BG on</button></div>
+  <div class="row"><span style="font-size:13px;color:#b9b9c9">Caption timing (sec, খালি = সবসময়):</span>
+  <input type="text" id="txtFrom" placeholder="from" style="width:80px"><input type="text" id="txtTo" placeholder="to" style="width:80px"></div>
+  <div class="row"><label>Size আকার<input type="range" id="txtSize" min="28" max="140" value="64"></label>
+  <button class="chip" onclick="addText()">➕ Add text</button>
+  <button class="chip" onclick="texts=[];save();renderPanel();draw()">সব মুছো Clear</button></div>
+  <div class="row">${texts.map((t,i)=>`<button class="chip" onclick="texts.splice(${i},1);save();renderPanel();draw()">${t.text.replace(/[<>&]/g,'')} ✕</button>`).join('')}</div>`}
+ else if(tool==='filter'){const presets={Normal:[100,100,100,0],Vivid:[105,115,160,0],Warm:[108,105,120,12],Cool:[100,105,110,-14],Mono:[100,110,0,0],Fade:[112,85,70,0]};
+  p.innerHTML=c?`<h3>Filter · রঙ</h3><div class="row">${Object.keys(presets).map(n=>
+   `<button class="chip" onclick="applyPreset('${n}')">${n}</button>`).join('')}</div>
+   <div class="row">${slider('Brightness',c.f.b,40,180,1,"v=>_f('b',v)")}</div>
+   <div class="row">${slider('Contrast',c.f.c,40,180,1,"v=>_f('c',v)")}</div>
+   <div class="row">${slider('Saturation',c.f.s,0,220,1,"v=>_f('s',v)")}</div>
+   <div class="row">${slider('Hue',c.f.h,-90,90,1,"v=>_f('h',v)")}</div>
+   <div class="row">${slider('Temperature গরম/ঠান্ডা',c.f.temp||0,-50,50,1,"v=>_f('temp',v)")}</div>
+   <div class="row">${slider('Sharpness ধার',c.f.sharp||100,60,160,1,"v=>_f('sharp',v)")}</div>`
+   :'<h3>Filter</h3>আগে clip বেছে নাও'}
+ else if(tool==='sticker'){const em=['😀','😂','❤️','🔥','👍','🎉','😎','🥰','⭐','💯','🙏','😭','🤣','👏','💪','🌙'];
+  p.innerHTML=`<h3>Stickers · স্টিকার</h3><div class="row">${em.map(e=>
+   `<button class="chip" style="font-size:24px" onclick="addSticker('${e}')">${e}</button>`).join('')}</div>
+   <div class="row"><span style="font-size:13px;color:#b9b9c9">Sticker = বড় emoji text, Text থেকে মুছতে পারবে</span></div>`}
+ else if(tool==='overlay'){p.innerHTML=`<h3>Overlay · উপরে ছবি/ভিডিও (PiP)</h3>
+  <div class="row"><button class="chip" onclick="document.getElementById('fileOverlay').click()">➕ Add overlay</button>
+  <button class="chip" onclick="overlays=[];renderPanel();draw()">সব মুছো Clear</button>
+  <span style="font-size:13px;color:#b9b9c9">${overlays.length} overlay</span></div>
+  ${overlays.map((o,i)=>`<div class="row"><b style="font-size:13px">${o.name.replace(/[<>&]/g,'')}</b>
+   <label>Size<input type="range" min="0.1" max="0.9" step="0.05" value="${o.size}" oninput="overlays[${i}].size=+this.value;draw()"></label>
+   <label>X<input type="range" min="0.1" max="0.9" step="0.05" value="${o.x}" oninput="overlays[${i}].x=+this.value;draw()"></label>
+   <label>Y<input type="range" min="0.1" max="0.9" step="0.05" value="${o.y}" oninput="overlays[${i}].y=+this.value;draw()"></label>
+   <button class="chip" onclick="overlays.splice(${i},1);renderPanel();draw()">✕</button></div>`).join('')}`}
+ else if(tool==='effects'){p.innerHTML=c?`<h3>Effects · ইফেক্ট</h3>
+  <div class="row"><span style="font-size:13px;color:#b9b9c9">Animation:</span>
+  ${[['none','None'],['zoom','Zoom/Ken Burns'],['pan','Pan'],['shake','Shake']].map(([k,n])=>
+   `<button class="chip ${c.anim===k?'sel':''}" onclick="sel().anim='${k}';renderPanel();draw()">${n}</button>`).join('')}</div>
+  <div class="row"><label>Blur ঝাপসা<input type="range" min="0" max="12" step="1" value="${c.blur}" oninput="sel().blur=+this.value;draw()"></label></div>
+  <div class="row"><label>Vignette<input type="range" min="0" max="90" step="5" value="${c.vig}" oninput="sel().vig=+this.value;draw()"></label></div>`
+  :'<h3>Effects</h3>আগে clip বেছে নাও'}
+ else if(tool==='audio'){p.innerHTML=`<h3>Audio · গান / মিউজিক</h3><div class="row">
+  <button class="chip" onclick="document.getElementById('fileAudio').click()">🎵 Add music</button>
+  <span style="color:#9a9aad;font-size:13px">${music?music.dataset.name:'কোনো গান নেই · No music'}</span></div>
+  <div class="row"><label>Volume শব্দ<input type="range" min="0" max="1" step="0.05" value="${musicVol}" oninput="musicVol=+this.value;syncMedia()"></label></div>
+  <div class="row"><label>Fade in (sec)<input type="range" min="0" max="5" step="0.5" value="${fadeIn}" oninput="fadeIn=+this.value"></label>
+  <label>Fade out (sec)<input type="range" min="0" max="5" step="0.5" value="${fadeOut}" oninput="fadeOut=+this.value"></label></div>
+  <div class="row"><button class="chip" onclick="toggleVoice()">🎙️ Voice record / Stop</button>
+  <span style="font-size:13px;color:#b9b9c9">Mic permission লাগবে</span></div>`}
+ else if(tool==='format'){p.innerHTML=`<h3>Format · আকার</h3><div class="row">
+  ${['9:16','16:9','1:1'].map(r=>`<button class="chip ${ratio===r?'sel':''}" onclick="setRatio('${r}');renderPanel()">${r}${r==='9:16'?' Reels/Shorts':r==='16:9'?' YouTube':' Square'}</button>`).join('')}
+  <label>Background পেছনের রঙ<input type="color" value="${bg}" oninput="bg=this.value;save();draw()"></label>
+  <button class="chip" onclick="const c=sel();if(c){c.fit='fit';c.blur=8;draw();toast('Blur background: Fit + Blur')}">Blur background</button></div>`}
+ else if(tool==='ai'){p.innerHTML=`<h3>🤖 AI Tools · নিজেদের AI (ডিভাইসেই, সার্ভার ছাড়া)</h3>
+  <div class="row"><b style="font-size:14px">1) AI Auto Caption</b>
+  <select id="capLang"><option value="bn-BD">বাংলা bn-BD</option><option value="en-US">English</option></select>
+  <button class="chip" onclick="toggleCaption()">🎙️ Live caption শুরু/বন্ধ</button></div>
+  <div class="row"><span style="font-size:12px;color:#9a9aad">Chrome/Android-এ ভালো চলে; সব browser-এ নাও চলতে পারে।</span></div>
+  <div class="row"><textarea id="scriptIn" rows="3" placeholder="Script paste করো — auto timed caption হবে" style="flex:1;background:#262633;color:#fff;border:1px solid #38384a;border-radius:10px;padding:9px"></textarea></div>
+  <div class="row"><button class="chip" onclick="scriptCaptions()">📝 Script → Captions</button></div>
+  <div class="row"><b style="font-size:14px">2) Background Remove</b>
+  <label>Tolerance<input type="range" id="chromaTol" min="20" max="160" value="70"></label></div>
+  <div class="row"><button class="chip" onclick="bgRemove()">🪄 Remove background (selected)</button>
+  <button class="chip" onclick="bg='gradient';save();draw()">Gradient bg</button>
+  <button class="chip" onclick="const c=sel();if(c){c.fit='fit';c.blur=8;draw()}">Blur bg</button></div>
+  <div class="row"><b style="font-size:14px">3) AI Creator</b>
+  <input type="text" id="aiPrompt" placeholder="যেমন: sunset sea / রাতের শহর" style="flex:1"></div>
+  <div class="row"><button class="chip" onclick="aiImage()">🖼️ AI Image বানাও</button>
+  <button class="chip" onclick="aiVideo()">🎬 AI Video clip বানাও</button></div>
+  <div class="row"><b style="font-size:14px">4) AI Edit (one-tap)</b></div>
+  <div class="row"><button class="chip" onclick="aiEnhance()">✨ Auto enhance</button>
+  <button class="chip" onclick="aiBeat()">💓 Beat zoom</button>
+  <button class="chip" onclick="aiSilence()">🔇 Auto trim silence</button>
+  <button class="chip" onclick="aiCaptionStyle()">💬 Caption style</button></div>`}
+ else if(tool==='templates'){const T=[['motivation','💪 Motivational'],['waz','🕌 Waz / Islamic'],['birthday','🎂 Birthday'],['travel','✈️ Travel'],['business','💼 Business']];
+  p.innerHTML=`<h3>Templates · তৈরি ডিজাইন (নিজেদের)</h3>
+  <div class="row">${T.map(([k,n])=>`<button class="chip" onclick="applyTemplate('${k}')">${n}</button>`).join('')}</div>
+  <div class="row"><span style="font-size:13px;color:#b9b9c9">Template দিলে text + filter + animation একসাথে বসবে। Text পরে বদলাতে পারবে।</span></div>`}
+ else if(tool==='export'){p.innerHTML=`<h3>Export · ভিডিও বানাও</h3>
+  <div class="row"><button class="chip" onclick="exportVideo()">⬆️ Export WebM video</button>
+  <span style="color:#9a9aad;font-size:13px">Export realtime হবে (${fmt(total())}) · গানসহ</span>
+  <select onchange="exportQ=+this.value"><option value="4000000">Quality: Medium</option>
+  <option value="8000000" selected>Quality: High</option><option value="14000000">Quality: Best</option></select></div>
+  <div class="row" id="expStatus"></div>`}
+}
+window.moveClip=d=>{const i=clips.findIndex(c=>c.id===selId),j=i+d;
+ if(i<0||j<0||j>=clips.length)return;[clips[i],clips[j]]=[clips[j],clips[i]];renderTimeline()};
+window.delClip=()=>{const i=clips.findIndex(c=>c.id===selId);if(i<0)return;
+ if(clips[i].type==='video')clips[i].el.remove();clips.splice(i,1);
+ selId=clips[0]?.id||null;playhead=0;renderTimeline();renderPanel();draw()};
+window.splitClip=()=>{const a=atTime(playhead);if(!a)return;const c=a.c,srcT=c.start+a.local*c.speed;
+ if(srcT<=c.start+0.15||srcT>=c.end-0.15){toast('মাঝখানে playhead রাখো');return}
+ const n={...c,id:uid++,start:srcT,f:{...c.f}};
+ if(c.type==='video'){n.el=document.createElement('video');n.el.src=c.url;n.el.playsInline=true;n.el.preload='auto';document.body.appendChild(n.el)}
+ c.end=srcT;clips.splice(clips.indexOf(c)+1,0,n);selId=n.id;renderTimeline();renderPanel();toast('Split হয়েছে ✂️')};
+window.addText=()=>{const v=$('txtIn').value.trim();if(!v)return;
+ texts.push({text:v,color:$('txtColor').value,size:+$('txtSize').value,pos:$('txtPos').value,
+  anim:$('txtAnim').value,stroke:$('txtStroke').value,
+  bg:$('txtBgBtn').dataset.on?$('txtBg').value:'none',
+  from:parseFloat($('txtFrom').value)||0,to:parseFloat($('txtTo').value)||0});
+ save();renderPanel();draw()};
+window.applyPreset=n=>{const c=sel();if(!c)return;const P={Normal:[100,100,100,0],Vivid:[105,115,160,0],Warm:[108,105,120,12],Cool:[100,105,110,-14],Mono:[100,110,0,0],Fade:[112,85,70,0]}[n];
+ c.f={b:P[0],c:P[1],s:P[2],h:P[3]};renderPanel();draw()};
+$('fileMedia').onchange=e=>addFiles([...e.target.files]);
+$('fileAudio').onchange=e=>{const f=e.target.files[0];if(!f)return;
+ music=new Audio(URL.createObjectURL(f));music.dataset.name=f.name;music.loop=true;renderPanel();toast('গান যোগ হয়েছে 🎵')};
+window.addSticker=e=>{texts.push({text:e,color:'#ffffff',size:110,pos:'center',anim:'pop',stroke:'#00000000',bg:'none',from:0,to:0});save();draw();toast('Sticker যোগ হয়েছে 😀')};
+window.dupClip=()=>{const c=sel();if(!c)return;const n={...c,id:uid++,f:{...c.f}};
+ if(c.type==='video'){n.el=document.createElement('video');n.el.src=c.url;n.el.playsInline=true;n.el.preload='auto';document.body.appendChild(n.el)}
+ clips.splice(clips.indexOf(c)+1,0,n);selId=n.id;renderTimeline();renderPanel()};
+window.freezeClip=()=>{draw();cv.toBlob(b=>{if(!b)return;const url=URL.createObjectURL(b);
+ const n={id:uid++,type:'image',name:'Freeze frame',url,start:0,end:2,dur:2,speed:1,
+  f:{b:100,c:100,s:100,h:0,temp:0,sharp:100},vol:1,muted:false,rotate:0,flip:false,fit:'fill',anim:'none',trans:'none',blur:0,vig:0};
+ n.el=new Image();n.el.src=url;const i=clips.findIndex(c=>c.id===selId);
+ clips.splice(i+1,0,n);selId=n.id;renderTimeline();renderPanel();toast('Freeze frame যোগ হয়েছে 🧊')})};
+window.toggleVoice=async()=>{try{
+ if(voiceRec&&voiceRec.state==='recording'){voiceRec.stop();return}
+ const stream=await navigator.mediaDevices.getUserMedia({audio:true});
+ voiceChunks=[];voiceRec=new MediaRecorder(stream);
+ voiceRec.ondataavailable=e=>e.data.size&&voiceChunks.push(e.data);
+ voiceRec.onstop=()=>{stream.getTracks().forEach(t=>t.stop());
+  music=new Audio(URL.createObjectURL(new Blob(voiceChunks,{type:voiceRec.mimeType})));
+  music.dataset.name='🎙️ Voice recording';music.loop=false;renderPanel();toast('Voice যোগ হয়েছে 🎙️')};
+ voiceRec.start();toast('🎙️ Recording… আবার চাপ দিলে stop');
+}catch(e){toast('Mic permission পাওয়া যায়নি')}};
+$('fileOverlay').onchange=async e=>{const f=e.target.files[0];if(!f)return;
+ const url=URL.createObjectURL(f),isV=f.type.startsWith('video');
+ const o={type:isV?'video':'image',name:f.name,x:0.72,y:0.24,size:0.38};
+ if(isV){o.el=document.createElement('video');o.el.src=url;o.el.muted=true;o.el.loop=true;o.el.playsInline=true}
+ else{o.el=new Image();o.el.src=url}
+ overlays.push(o);renderPanel();draw();toast('Overlay যোগ হয়েছে 🖼️')};
+window.toggleCaption=()=>{const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+ if(!SR){toast('এই browser-এ live caption নেই — script paste ব্যবহার করো');return}
+ if(recog){recog.stop();recog=null;toast('Caption বন্ধ');return}
+ recog=new SR();recog.lang=$('capLang').value;recog.continuous=true;recog.interimResults=false;
+ recogBase=playhead;recogStart=performance.now();
+ recog.onresult=e=>{for(let i=e.resultIndex;i<e.results.length;i++){
+  if(!e.results[i].isFinal)continue;const txt=e.results[i][0].transcript.trim();if(!txt)continue;
+  const from=recogBase+(performance.now()-recogStart)/1000;
+  texts.push({text:txt,color:'#ffffff',size:54,pos:'bottom',anim:'fade',
+   stroke:'#000000',bg:'#000000aa',from,to:from+Math.max(1.6,txt.length*0.09)});
+  save();draw()}};
+ recog.onerror=()=>toast('Caption error — mic permission দাও');
+ recog.start();toast('🎙️ বলো, caption হচ্ছে…')};
+window.scriptCaptions=()=>{const raw=$('scriptIn').value.trim();if(!raw)return;
+ const parts=raw.split(/(?<=[।.!?\n])\s*/).map(x=>x.trim()).filter(Boolean);
+ const T=total()||parts.length*3,each=T/parts.length;
+ parts.forEach((txt,i)=>texts.push({text:txt,color:'#ffffff',size:54,pos:'bottom',
+  anim:'fade',stroke:'#000000',bg:'#000000aa',from:i*each,to:(i+1)*each}));
+ save();draw();toast(parts.length+'টা caption বসেছে 💬')};
+window.bgRemove=()=>{const c=sel();if(!c){toast('আগে clip বেছে নাও');return}
+ const tol=+$('chromaTol').value;
+ const sample=(x,w,h)=>{const d=x.getImageData(0,0,w,h).data;
+  const pts=[[0,0],[w-1,0],[0,h-1],[w-1,h-1]];let r=0,g=0,b=0;
+  for(const[px,py]of pts){const i=(py*w+px)*4;r+=d[i];g+=d[i+1];b+=d[i+2]}
+  return[r/4,g/4,b/4]};
+ if(c.type==='video'){const x=_chromaCv.getContext('2d',{willReadFrequently:true});
+  _chromaCv.width=360;_chromaCv.height=Math.max(2,Math.round(360*c.el.videoHeight/Math.max(1,c.el.videoWidth)));
+  x.drawImage(c.el,0,0,_chromaCv.width,_chromaCv.height);
+  c.chroma={color:sample(x,_chromaCv.width,_chromaCv.height),tol};
+  draw();toast('Video background remove চালু 🪄 (preview+export)');return}
+ if(c.type!=='image'){toast('Photo/video clip বেছে নাও');return}
+ const w=c.el.naturalWidth,h=c.el.naturalHeight,cnv=document.createElement('canvas');
+ cnv.width=w;cnv.height=h;const x=cnv.getContext('2d',{willReadFrequently:true});
+ x.drawImage(c.el,0,0);const col=sample(x,w,h),im=x.getImageData(0,0,w,h),d=im.data;
+ for(let i=0;i<d.length;i+=4){const dist=Math.hypot(d[i]-col[0],d[i+1]-col[1],d[i+2]-col[2]);
+  d[i+3]=dist<tol?0:dist<tol+40?Math.round(255*(dist-tol)/40):255}
+ x.putImageData(im,0,0);
+ cnv.toBlob(b=>{c.url=URL.createObjectURL(b);const im2=new Image();
+  im2.onload=()=>{c.el=im2;draw();toast('Background remove হয়ে গেছে 🪄')};im2.src=c.url})};
+window.aiImage=()=>{const prompt=$('aiPrompt').value.trim()||'sunset';
+ const cnv=document.createElement('canvas');cnv.width=720;cnv.height=1280;
+ paintScene(cnv.getContext('2d'),720,1280,sceneOf(prompt),1.2,prompt);
+ cnv.toBlob(b=>{const url=URL.createObjectURL(b);
+  const n={id:uid++,type:'image',name:'AI: '+prompt,url,start:0,end:4,dur:4,speed:1,
+   f:{b:100,c:100,s:100,h:0,temp:0,sharp:100},vol:1,muted:false,rotate:0,flip:false,
+   fit:'fill',anim:'zoom',trans:'fade',blur:0,vig:0};
+  n.el=new Image();n.el.onload=()=>{clips.push(n);selId=n.id;renderTimeline();draw()};
+  n.el.src=url;toast('AI image তৈরি 🖼️')})};
+window.aiVideo=()=>{const prompt=$('aiPrompt').value.trim()||'night city';
+ const n={id:uid++,type:'gen',name:'AI Video: '+prompt,prompt,scene:sceneOf(prompt),
+  start:0,end:5,dur:5,speed:1,f:{b:100,c:100,s:100,h:0,temp:0,sharp:100},
+  vol:1,muted:false,rotate:0,flip:false,fit:'fill',anim:'none',trans:'fade',blur:0,vig:0};
+ clips.push(n);selId=n.id;renderTimeline();draw();toast('AI video clip তৈরি 🎬 Export-এ record হবে')};
+window.aiEnhance=()=>{clips.forEach(c=>{c.f={...c.f,b:108,c:114,s:132,sharp:118}});
+ draw();toast('Auto enhance ✨')};
+window.aiBeat=()=>{clips.forEach(c=>{c.anim='zoom';if(c.trans==='none')c.trans='fade'});
+ draw();toast('Beat zoom চালু 💓')};
+window.aiCaptionStyle=()=>{texts.forEach(t=>{t.bg='#000000aa';t.stroke='#000000';t.size=Math.max(t.size,54);t.pos='bottom'});
+ save();draw();toast('Caption style বসেছে 💬')};
+window.aiSilence=async()=>{const c=sel();
+ if(!c||c.type!=='video'||!c.file){toast('Video clip বেছে নাও');return}
+ try{toast('🔇 Silence খুঁজছি…');
+  const ac=new (window.AudioContext||window.webkitAudioContext)();
+  const buf=await ac.decodeAudioData(await c.file.arrayBuffer());
+  const ch=buf.getChannelData(0),sr=buf.sampleRate,win=Math.floor(sr*0.1);
+  let first=0,last=buf.duration;
+  for(let i=0;i<ch.length;i+=win){let mx=0;
+   for(let j=i;j<Math.min(ch.length,i+win);j+=97)mx=Math.max(mx,Math.abs(ch[j]));
+   if(mx>0.04){first=i/sr;break}}
+  for(let i=ch.length-win;i>0;i-=win){let mx=0;
+   for(let j=i;j<Math.min(ch.length,i+win);j+=97)mx=Math.max(mx,Math.abs(ch[j]));
+   if(mx>0.04){last=(i+win)/sr;break}}
+  if(last-first>0.4){c.start=Math.max(0,first-0.1);c.end=Math.min(c.dur,last+0.1);
+   renderTimeline();renderPanel();draw();toast('Silence কাটা হয়েছে 🔇')}
+  else toast('Silence পাওয়া যায়নি');
+ }catch(e){toast('এই video-তে silence analysis হলো না')}};
+window.applyTemplate=k=>{const T={
+ motivation:{ratio:'9:16',f:[108,115,140],anim:'zoom',texts:[['তুমি পারবে! 💪','center',84,'pop'],['হাল ছেড়ো না','bottom',56,'fade']]},
+ waz:{ratio:'9:16',f:[104,108,115],anim:'pan',texts:[['আলহামদুলিল্লাহ','top',72,'fade'],['একবার শুনুন','bottom',60,'slide']]},
+ birthday:{ratio:'9:16',f:[110,110,150],anim:'zoom',texts:[['🎂 শুভ জন্মদিন!','center',80,'pop'],['অনেক অনেক শুভেচ্ছা 🎉','bottom',54,'fade']]},
+ travel:{ratio:'9:16',f:[106,112,145],anim:'pan',texts:[['✈️ ভ্রমণ','top',76,'slide'],['নাটোর, বাংলাদেশ','bottom',54,'fade']]},
+ business:{ratio:'16:9',f:[104,118,120],anim:'none',texts:[['আমাদের সার্ভিস','top',72,'fade'],['আজই যোগাযোগ করুন','bottom',56,'slide']]}}[k];
+ if(!T)return;setRatio(T.ratio);
+ clips.forEach(c=>{c.f={...c.f,b:T.f[0],c:T.f[1],s:T.f[2]};c.anim=T.anim;if(c.trans==='none')c.trans='fade'});
+ T.texts.forEach(([txt,pos,size,anim])=>texts.push({text:txt,color:'#ffffff',size,pos,anim,
+  stroke:'#000000',bg:'none',from:0,to:0}));
+ save();renderPanel();draw();toast('Template বসেছে 🧩')};
+let actx=null;const srcNodes=new WeakMap();
+window.exportVideo=async()=>{
+ if(!clips.length){toast('আগে ভিডিও যোগ করো');return}
+ const st=$('expStatus');if(st)st.textContent='⏳ Export হচ্ছে… অপেক্ষা করো';
+ try{
+  const stream=cv.captureStream(30);
+  actx=actx||new (window.AudioContext||window.webkitAudioContext)();
+  const dest=actx.createMediaStreamDestination();
+  const hook=el=>{if(!el)return;let n=srcNodes.get(el);
+   if(!n){n=actx.createMediaElementSource(el);srcNodes.set(el,n);n.connect(actx.destination)}
+   try{n.connect(dest)}catch(e){}};
+  clips.forEach(c=>{if(c.type==='video')hook(c.el)});hook(music);
+  dest.stream.getAudioTracks().forEach(t=>stream.addTrack(t));
+  const mime=['video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm']
+    .find(m=>window.MediaRecorder&&MediaRecorder.isTypeSupported(m));
+  const rec=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:exportQ});
+  const chunks=[];rec.ondataavailable=e=>e.data.size&&chunks.push(e.data);
+  const done=new Promise(r=>rec.onstop=r);
+  playhead=0;rec.start(250);setPlaying(true);
+  await new Promise(r=>{const iv=setInterval(()=>{if(!playing&&playhead>=total()-0.05){clearInterval(iv);r()}},200)});
+  await new Promise(r=>setTimeout(r,300));rec.stop();await done;
+  const blob=new Blob(chunks,{type:'video/webm'}),a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);a.download='mamacut-video.webm';a.click();
+  if(st)st.textContent='✅ হয়ে গেছে! Download শুরু হয়েছে';
+  toast('Export হয়ে গেছে ✅');
+ }catch(err){if(st)st.textContent='❌ Export হয়নি: '+err.message;toast('Export হয়নি')}
+};
+$('exportTop').onclick=()=>{tool='export';renderTools();renderPanel();exportVideo()};
+setRatio(ratio);renderTools();renderPanel();renderTimeline();draw();
+requestAnimationFrame(ts=>{lastTs=ts;requestAnimationFrame(loop)});
+if('serviceWorker' in navigator&&location.protocol.startsWith('http'))
+ navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script>
+</body></html>
